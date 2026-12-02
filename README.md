@@ -1,6 +1,6 @@
 # LifeBridge – Organ Donor Management System
 
-**LifeBridge** is a complete, full-stack academic healthcare demonstration platform built with React, TypeScript, Tailwind CSS, Express.js, Prisma ORM, and Neon Serverless PostgreSQL.
+**LifeBridge** is a complete, unified full-stack academic healthcare demonstration platform built with React, TypeScript, Tailwind CSS, Express.js, Prisma ORM, and Neon Serverless PostgreSQL inside the `frontend/` workspace.
 
 > **Academic Demonstration Disclaimer:** All records, donor pledges, recipient cases, hospital directories, and compatibility simulations operate strictly on **synthetic demonstration data**. Actual medical decisions, organ allocation, and transplant authorization remain exclusively with authorized medical institutions and government transplant authorities. Never submit Aadhaar numbers or genuine clinical records. Organ trading, commercial exchange, or direct donor-recipient arrangements are strictly prohibited.
 
@@ -19,14 +19,14 @@
 
 ```text
 lifebridge/
-├── frontend/                  # React + Vite + Tailwind CSS application
-├── backend/                   # Express + Prisma + TypeScript REST API
-│   ├── prisma/
-│   │   ├── schema.prisma      # 39-table PostgreSQL relational schema
-│   │   ├── migrations/        # Prisma SQL migrations
-│   │   └── seed.ts            # Synthetic demonstration seeder
-│   ├── src/                   # Controllers, services, routes, middleware, validators
-│   └── tests/                 # Vitest + Supertest integration test suite
+├── frontend/                  # Unified Full-Stack Application
+│   ├── api/                   # Vercel Serverless API entrypoint
+│   ├── prisma/                # 39-table PostgreSQL schema, migrations & seed
+│   ├── server/                # Express + Prisma + TypeScript REST API
+│   ├── src/                   # React + Vite + Tailwind CSS client SPA
+│   ├── tests/                 # Supertest API integration test suite
+│   ├── uploads/               # Synthetic document upload storage
+│   └── package.json           # Unified scripts & dependencies
 ├── documentation/
 │   ├── diagrams/              # High-resolution UML, Architecture, DFD & ER diagrams
 │   ├── screenshots/           # Verified application screenshots
@@ -56,32 +56,26 @@ Password for all demonstration accounts: `Demo@1234`
 
 ## 4. Local Setup & Running Instructions
 
-### Step 1: Create a Neon PostgreSQL Database
-1. Sign in at [https://neon.tech](https://neon.tech) and create a project named `lifebridge`.
-2. Copy the **Pooled connection string** into `DATABASE_URL` and the **Direct connection string** into `DIRECT_DATABASE_URL` inside `backend/.env`.
-   *(For zero-Docker local evaluation, you can also run `npx prisma dev` inside `backend/`.)*
+### Step 1: Database Setup
+- **Neon PostgreSQL (Recommended for Cloud):** Create a project at [https://neon.tech](https://neon.tech) and put the pooled URL in `DATABASE_URL` and unpooled URL in `DIRECT_DATABASE_URL` inside `frontend/.env`.
+- **Local Zero-Docker PostgreSQL (Prisma Dev):**
+  ```bash
+  cd frontend
+  npx prisma dev -n lifebridge -P 5435 -p 51214 --shadow-db-port 51215
+  ```
 
-### Step 2: Configure Environment Variables
-Copy `.env.example` to `backend/.env` and fill in `DATABASE_URL`, `DIRECT_DATABASE_URL`, `JWT_ACCESS_SECRET`, and `JWT_REFRESH_SECRET`.
-
-### Step 3: Install Dependencies, Run Migrations & Seed
+### Step 2: Install Dependencies, Run Migrations, Seed & Start
 ```bash
-# Backend
-cd backend
+cd frontend
 npm install
 npx prisma generate
 npx prisma migrate deploy
 npm run prisma:seed
 npm run dev
-
-# Frontend (new terminal)
-cd frontend
-npm install
-npm run dev
 ```
 
-### Step 4: Verify Health & API Docs
-- Frontend: `http://localhost:5173`
+### Step 3: Verify Health & API Docs
+- Frontend Web App: `http://localhost:5173`
 - Backend Health Check: `http://localhost:5000/api/v1/health`
 - Swagger OpenAPI Docs: `http://localhost:5000/api/docs`
 
@@ -90,41 +84,20 @@ npm run dev
 ## 5. Automated Testing & Builds
 
 ```bash
-# Backend API integration tests (Vitest + Supertest)
-cd backend
-npm test
-npm run build
-
-# Frontend type-check & production bundle
 cd frontend
-npm run build
+npm test        # Runs both React unit tests and Supertest API integration tests
+npm run build   # Generates Prisma client, builds Vite SPA (dist/) and Express API (dist-server/)
 ```
 
 ---
 
-## 6. Deployment Instructions
+## 6. Deployment Instructions (Single Unified Vercel Project)
 
-### Frontend on Vercel
-1. Connect the repository to Vercel and set **Root Directory** to `frontend`.
+1. Connect the repository to **Vercel** and set **Root Directory** to `frontend`.
 2. Build Command: `npm run build`, Output Directory: `dist`.
-3. Add Environment Variable: `VITE_API_URL=https://your-backend-domain.onrender.com`.
-4. Ensure `vercel.json` or SPA rewrite routes `/* -> /index.html`.
-
-### Backend on Render / Linux Server
-1. Set **Root Directory** to `backend`.
-2. Build Command: `npm install && npx prisma generate && npm run build`.
-3. Start Command: `npx prisma migrate deploy && npm start`.
-4. Set environment variables (`NODE_ENV=production`, `DATABASE_URL`, `DIRECT_DATABASE_URL`, `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `FRONTEND_URL`, `API_URL`, `COOKIE_SECURE=true`, `COOKIE_SAME_SITE=none`).
-
-### Optional Cloudflare Tunnel (Local Demonstration)
-```bash
-cloudflared tunnel --url http://localhost:5173
-```
-
-### Troubleshooting Common Deployment Issues
-- **401 Cookie errors across domains:** Ensure `COOKIE_SECURE=true`, `COOKIE_SAME_SITE=none`, `FRONTEND_URL` matches the exact Vercel origin, and HTTPS is active.
-- **Prisma migration timeouts on Neon:** Ensure `DIRECT_DATABASE_URL` points to the unpooled Neon host (without `-pooler`).
-- **CORS blocked:** Verify `FRONTEND_URL` in backend `.env` matches the deployed frontend origin without a trailing slash.
+3. `frontend/vercel.json` automatically routes `/api/*` to `frontend/api/index.ts` and all SPA routes to `/index.html`.
+4. Add environment variables in Vercel (`DATABASE_URL`, `DIRECT_DATABASE_URL`, `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `FRONTEND_URL`, `API_URL`, `COOKIE_SECURE=true`, `COOKIE_SAME_SITE=lax`).
+5. For standalone Linux/Render server deployment: `npm run build && npx prisma migrate deploy && npm start` (Express serves both `/api/v1/*` and static `dist/`).
 
 ---
 

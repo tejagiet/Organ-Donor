@@ -1,3 +1,5 @@
+import fs from 'fs';
+import path from 'path';
 import compression from 'compression';
 import cookieParser from 'cookie-parser';
 import cors from 'cors';
@@ -77,6 +79,16 @@ app.use('/api/v1/reports', reportRouter);
 app.use('/api/v1/support', supportRouter);
 app.use('/api/v1/admin', adminRouter);
 app.use('/api/v1/settings', settingsRouter);
+
+// Serve built React SPA when running standalone Node server outside Vercel
+const distDir = path.resolve(process.cwd(), 'dist');
+if (!process.env.VERCEL && fs.existsSync(path.join(distDir, 'index.html'))) {
+  app.use(express.static(distDir));
+  app.get('*', (req, res, next) => {
+    if (req.path.startsWith('/api')) return next();
+    return res.sendFile(path.join(distDir, 'index.html'));
+  });
+}
 
 app.use(notFoundHandler);
 app.use(errorHandler);

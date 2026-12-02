@@ -4,7 +4,9 @@ import multer from 'multer';
 import { env } from '../config/env';
 import { AppError } from '../utils/apiResponse';
 
-const uploadDir = path.resolve(process.cwd(), 'uploads');
+const uploadDir = process.env.VERCEL
+  ? '/tmp/uploads'
+  : path.resolve(process.cwd(), 'uploads');
 if (!fs.existsSync(uploadDir)) {
   fs.mkdirSync(uploadDir, { recursive: true });
 }

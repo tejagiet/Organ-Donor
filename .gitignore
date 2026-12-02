@@ -4,8 +4,10 @@ node_modules/
 
 # Build outputs
 dist/
+dist-server/
 build/
 **/dist/
+**/dist-server/
 **/build/
 *.tsbuildinfo
 
@@ -22,8 +24,8 @@ logs/
 npm-debug.log*
 
 # Uploads & generated runtime artifacts
-backend/uploads/*
-!backend/uploads/.gitkeep
+frontend/uploads/*
+!frontend/uploads/.gitkeep
 
 # Testing & Playwright
 coverage/

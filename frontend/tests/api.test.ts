@@ -1,7 +1,7 @@
 import request from 'supertest';
 import { describe, expect, it, beforeAll } from 'vitest';
-import app from '../src/app';
-import { prisma } from '../src/config/prisma';
+import app from '../server/app';
+import { prisma } from '../server/config/prisma';
 
 describe('LifeBridge REST API Integration Suite', () => {
   let adminCookie: string[] = [];
