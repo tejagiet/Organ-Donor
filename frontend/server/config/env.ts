@@ -5,6 +5,29 @@ import { z } from 'zod';
 dotenv.config({ path: path.resolve(process.cwd(), '.env') });
 dotenv.config({ path: path.resolve(process.cwd(), '..', '.env') });
 
+// Support Vercel Neon/Postgres integration env var aliases
+const resolvedDbUrl =
+  process.env.DATABASE_URL ||
+  process.env.POSTGRES_PRISMA_URL ||
+  process.env.POSTGRES_URL ||
+  '';
+
+const resolvedDirectUrl =
+  process.env.DIRECT_DATABASE_URL ||
+  process.env.POSTGRES_URL_NON_POOLING ||
+  resolvedDbUrl;
+
+const vercelOrigin = process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : undefined;
+
+const rawEnv = {
+  ...process.env,
+  DATABASE_URL: resolvedDbUrl,
+  DIRECT_DATABASE_URL: resolvedDirectUrl,
+  FRONTEND_URL: process.env.FRONTEND_URL || vercelOrigin || 'http://localhost:5173',
+  API_URL: process.env.API_URL || vercelOrigin || 'http://localhost:5000',
+  COOKIE_SECURE: process.env.COOKIE_SECURE || (process.env.VERCEL === '1' ? 'true' : 'false'),
+};
+
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().positive().default(5000),
@@ -37,11 +60,13 @@ const envSchema = z.object({
   MAX_UPLOAD_SIZE_MB: z.coerce.number().positive().default(5),
 });
 
-const parsed = envSchema.safeParse(process.env);
+const parsed = envSchema.safeParse(rawEnv);
+
+export const envValidationErrors = parsed.success ? null : parsed.error.flatten().fieldErrors;
 
 if (!parsed.success) {
-  console.error('❌ Invalid environment configuration:', parsed.error.flatten().fieldErrors);
-  if (process.env.NODE_ENV !== 'test') {
+  console.error('❌ Invalid environment configuration:', envValidationErrors);
+  if (process.env.NODE_ENV !== 'test' && process.env.VERCEL !== '1') {
     process.exit(1);
   }
 }
@@ -49,20 +74,20 @@ if (!parsed.success) {
 export const env = parsed.success
   ? parsed.data
   : {
-      NODE_ENV: 'test' as const,
+      NODE_ENV: (process.env.NODE_ENV as 'development' | 'test' | 'production') || 'test',
       PORT: 5000,
-      DATABASE_URL: process.env.DATABASE_URL || 'postgresql://postgres:postgres@localhost:5432/lifebridge_test',
-      DIRECT_DATABASE_URL: process.env.DIRECT_DATABASE_URL,
-      JWT_ACCESS_SECRET: process.env.JWT_ACCESS_SECRET || 'test-access-secret-minimum-32-chars',
-      JWT_REFRESH_SECRET: process.env.JWT_REFRESH_SECRET || 'test-refresh-secret-minimum-32-chars',
+      DATABASE_URL: resolvedDbUrl || 'postgresql://postgres:postgres@localhost:5432/lifebridge_test',
+      DIRECT_DATABASE_URL: resolvedDirectUrl,
+      JWT_ACCESS_SECRET: process.env.JWT_ACCESS_SECRET || '',
+      JWT_REFRESH_SECRET: process.env.JWT_REFRESH_SECRET || '',
       JWT_ACCESS_EXPIRY: '15m',
       JWT_REFRESH_EXPIRY: '7d',
-      FRONTEND_URL: 'http://localhost:5173',
-      API_URL: 'http://localhost:5000',
+      FRONTEND_URL: rawEnv.FRONTEND_URL,
+      API_URL: rawEnv.API_URL,
       SMTP_ENABLED: false,
       SMTP_FROM: 'LifeBridge Academic <noreply@lifebridge.local>',
       DEMO_MODE: true,
-      COOKIE_SECURE: false,
+      COOKIE_SECURE: process.env.VERCEL === '1',
       COOKIE_SAME_SITE: 'lax' as const,
       MAX_UPLOAD_SIZE_MB: 5,
     };

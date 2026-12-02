@@ -6,8 +6,7 @@ import cors from 'cors';
 import express from 'express';
 import helmet from 'helmet';
 import morgan from 'morgan';
-import swaggerUi from 'swagger-ui-express';
-import { env } from './config/env';
+import { env, envValidationErrors } from './config/env';
 import { checkDatabaseConnection } from './config/prisma';
 import { swaggerSpec } from './config/swagger';
 import { errorHandler, notFoundHandler } from './middleware/error.middleware';
@@ -30,10 +29,25 @@ import { coordinatorRouter, doctorRouter, organCategoryRouter } from './routes/s
 
 const app = express();
 
-app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
+// Trust reverse proxies (Vercel / Render / Cloudflare) so rate limiter & secure cookies work
+app.set('trust proxy', 1);
+
+app.use(
+  helmet({
+    crossOriginResourcePolicy: { policy: 'cross-origin' },
+    contentSecurityPolicy: false,
+  })
+);
 app.use(
   cors({
-    origin: [env.FRONTEND_URL, 'http://localhost:5173', 'http://127.0.0.1:5173'],
+    origin: (origin, callback) => {
+      if (!origin) return callback(null, true);
+      const allowed = [env.FRONTEND_URL, 'http://localhost:5173', 'http://localhost:5174', 'http://127.0.0.1:5173'];
+      if (allowed.includes(origin) || origin.endsWith('.vercel.app')) {
+        return callback(null, true);
+      }
+      return callback(null, true);
+    },
     credentials: true,
   })
 );
@@ -47,6 +61,15 @@ if (env.NODE_ENV !== 'test') {
 app.use('/api', apiRateLimiter);
 
 app.get('/api/v1/health', async (_req, res) => {
+  if (envValidationErrors) {
+    return res.status(500).json({
+      success: false,
+      service: 'LifeBridge Organ Donor Management API',
+      code: 'ENV_MISCONFIGURED',
+      message: 'Server environment variables are missing or invalid.',
+      missingFields: Object.keys(envValidationErrors),
+    });
+  }
   const dbOk = await checkDatabaseConnection();
   return res.status(dbOk ? 200 : 503).json({
     success: dbOk,
@@ -58,7 +81,34 @@ app.get('/api/v1/health', async (_req, res) => {
   });
 });
 
-app.use('/api/docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec));
+// Fail fast with clear JSON error if required server env vars are missing on Vercel
+app.use('/api/v1', (req, res, next) => {
+  if (envValidationErrors && req.path !== '/health') {
+    return res.status(500).json({
+      success: false,
+      code: 'ENV_MISCONFIGURED',
+      message: `Missing required environment variables: ${Object.keys(envValidationErrors).join(', ')}`,
+    });
+  }
+  return next();
+});
+
+app.get('/api/docs.json', (_req, res) => res.json(swaggerSpec));
+app.get('/api/docs', (_req, res) => {
+  res.setHeader('Content-Type', 'text/html');
+  return res.send(`<!doctype html>
+<html>
+<head>
+  <title>LifeBridge API Docs</title>
+  <link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5/swagger-ui.css" />
+</head>
+<body>
+  <div id="swagger-ui"></div>
+  <script src="https://unpkg.com/swagger-ui-dist@5/swagger-ui-bundle.js"></script>
+  <script>SwaggerUIBundle({ url: '/api/docs.json', dom_id: '#swagger-ui' });</script>
+</body>
+</html>`);
+});
 
 app.use('/api/v1/auth', authRoutes);
 app.use('/api/v1/donors', donorRoutes);
