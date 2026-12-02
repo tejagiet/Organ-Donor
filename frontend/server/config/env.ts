@@ -18,14 +18,22 @@ const resolvedDirectUrl =
   resolvedDbUrl;
 
 const vercelOrigin = process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : undefined;
+const isVercel = process.env.VERCEL === '1';
+
+const resolveUrl = (val: string | undefined, fallback: string) => {
+  if (isVercel && (!val || val.includes('localhost'))) {
+    return vercelOrigin || fallback;
+  }
+  return val || vercelOrigin || fallback;
+};
 
 const rawEnv = {
   ...process.env,
   DATABASE_URL: resolvedDbUrl,
   DIRECT_DATABASE_URL: resolvedDirectUrl,
-  FRONTEND_URL: process.env.FRONTEND_URL || vercelOrigin || 'http://localhost:5173',
-  API_URL: process.env.API_URL || vercelOrigin || 'http://localhost:5000',
-  COOKIE_SECURE: process.env.COOKIE_SECURE || (process.env.VERCEL === '1' ? 'true' : 'false'),
+  FRONTEND_URL: resolveUrl(process.env.FRONTEND_URL, 'http://localhost:5173'),
+  API_URL: resolveUrl(process.env.API_URL, 'http://localhost:5000'),
+  COOKIE_SECURE: isVercel ? 'true' : process.env.COOKIE_SECURE || 'false',
 };
 
 const envSchema = z.object({
