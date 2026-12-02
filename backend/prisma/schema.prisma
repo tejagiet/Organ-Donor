@@ -1,0 +1,1013 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_DATABASE_URL")
+}
+
+// ==========================================
+// 1. AUTHENTICATION & RBAC
+// ==========================================
+
+enum UserStatus {
+  PENDING
+  ACTIVE
+  SUSPENDED
+  DEACTIVATED
+}
+
+enum RoleName {
+  SUPER_ADMIN
+  ORGAN_DONOR
+  ORGAN_RECIPIENT
+  HOSPITAL_ADMIN
+  TRANSPLANT_COORDINATOR
+  DOCTOR
+}
+
+model User {
+  id              String     @id @default(uuid()) @db.Uuid
+  email           String     @unique
+  passwordHash    String     @map("password_hash")
+  fullName        String     @map("full_name")
+  phone           String?
+  avatarUrl       String?    @map("avatar_url")
+  emailVerified   Boolean    @default(false) @map("email_verified")
+  status          UserStatus @default(ACTIVE)
+  lastLoginAt     DateTime?  @map("last_login_at")
+  createdAt       DateTime   @default(now()) @map("created_at")
+  updatedAt       DateTime   @updatedAt @map("updated_at")
+  deletedAt       DateTime?  @map("deleted_at")
+
+  userRoles               UserRole[]
+  sessions                UserSession[]
+  refreshTokens           RefreshToken[]
+  passwordResetTokens     PasswordResetToken[]
+  emailVerificationTokens EmailVerificationToken[]
+  donorProfile            DonorProfile?
+  recipientProfile        RecipientProfile?
+  hospitalAdmin           Hospital?                @relation("HospitalAdminUser")
+  doctorProfile           Doctor?
+  coordinatorProfile      Coordinator?
+  notifications           Notification[]
+  announcementsCreated    Announcement[]
+  campaignsCreated        AwarenessCampaign[]
+  cmsPagesAuthored        CmsPage[]
+  cmsPostsAuthored        CmsPost[]
+  supportTickets          SupportTicket[]          @relation("TicketCreator")
+  assignedTickets         SupportTicket[]          @relation("TicketAssignee")
+  supportMessages         SupportMessage[]
+  generatedReports        GeneratedReport[]
+  auditLogs               AuditLog[]
+  loginLogs               LoginLog[]
+  verificationsReviewed   HospitalVerification[]   @relation("VerificationReviewer")
+  caseHistoryChanges      CaseStatusHistory[]
+  simulationsRun          CompatibilitySimulation[]
+  documentsUploaded       CaseDocument[]
+
+  @@index([email])
+  @@index([status])
+  @@index([createdAt])
+  @@map("users")
+}
+
+model Role {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        RoleName @unique
+  displayName String   @map("display_name")
+  description String?
+  status      String   @default("ACTIVE")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  rolePermissions RolePermission[]
+  userRoles       UserRole[]
+
+  @@map("roles")
+}
+
+model Permission {
+  id          String   @id @default(uuid()) @db.Uuid
+  code        String   @unique
+  module      String
+  description String?
+  status      String   @default("ACTIVE")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  rolePermissions RolePermission[]
+
+  @@index([module])
+  @@map("permissions")
+}
+
+model RolePermission {
+  id           String   @id @default(uuid()) @db.Uuid
+  roleId       String   @map("role_id") @db.Uuid
+  permissionId String   @map("permission_id") @db.Uuid
+  status       String   @default("ACTIVE")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, permissionId])
+  @@index([roleId])
+  @@index([permissionId])
+  @@map("role_permissions")
+}
+
+model UserRole {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  roleId    String   @map("role_id") @db.Uuid
+  status    String   @default("ACTIVE")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, roleId])
+  @@index([userId])
+  @@index([roleId])
+  @@map("user_roles")
+}
+
+model UserSession {
+  id         String   @id @default(uuid()) @db.Uuid
+  userId     String   @map("user_id") @db.Uuid
+  ipAddress  String?  @map("ip_address")
+  userAgent  String?  @map("user_agent")
+  status     String   @default("ACTIVE")
+  expiresAt  DateTime @map("expires_at")
+  lastSeenAt DateTime @default(now()) @map("last_seen_at")
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  refreshTokens RefreshToken[]
+
+  @@index([userId])
+  @@index([status])
+  @@map("user_sessions")
+}
+
+model RefreshToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  sessionId String?   @map("session_id") @db.Uuid
+  tokenHash String    @unique @map("token_hash")
+  status    String    @default("ACTIVE")
+  expiresAt DateTime  @map("expires_at")
+  revokedAt DateTime? @map("revoked_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+
+  user    User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  session UserSession? @relation(fields: [sessionId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([sessionId])
+  @@map("refresh_tokens")
+}
+
+model PasswordResetToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  tokenHash String    @unique @map("token_hash")
+  status    String    @default("PENDING")
+  expiresAt DateTime  @map("expires_at")
+  usedAt    DateTime? @map("used_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("password_reset_tokens")
+}
+
+model EmailVerificationToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  tokenHash String    @unique @map("token_hash")
+  status    String    @default("PENDING")
+  expiresAt DateTime  @map("expires_at")
+  verifiedAt DateTime? @map("verified_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("email_verification_tokens")
+}
+
+// ==========================================
+// 2. HOSPITALS & MEDICAL PERSONNEL
+// ==========================================
+
+enum VerificationStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+  SUSPENDED
+}
+
+model Hospital {
+  id                    String             @id @default(uuid()) @db.Uuid
+  adminUserId           String?            @unique @map("admin_user_id") @db.Uuid
+  registrationReference String             @unique @map("registration_reference")
+  name                  String
+  hospitalType          String             @map("hospital_type")
+  email                 String             @unique
+  contactNumber         String             @map("contact_number")
+  state                 String
+  district              String
+  address               String
+  authorizedCoordinator String?            @map("authorized_coordinator")
+  verificationStatus    VerificationStatus @default(PENDING) @map("verification_status")
+  status                String             @default("ACTIVE")
+  verifiedAt            DateTime?          @map("verified_at")
+  createdAt             DateTime           @default(now()) @map("created_at")
+  updatedAt             DateTime           @updatedAt @map("updated_at")
+  deletedAt             DateTime?          @map("deleted_at")
+
+  adminUser       User?                  @relation("HospitalAdminUser", fields: [adminUserId], references: [id], onDelete: SetNull)
+  departments     HospitalDepartment[]
+  doctors         Doctor[]
+  coordinators    Coordinator[]
+  donorProfiles   DonorProfile[]
+  recipientCases  RecipientProfile[]
+  caseRecords     CaseRecord[]
+  appointments    Appointment[]
+  verifications   HospitalVerification[]
+  referralsFrom   Referral[]             @relation("ReferralFromHospital")
+  referralsTo     Referral[]             @relation("ReferralToHospital")
+
+  @@index([state, district])
+  @@index([verificationStatus])
+  @@index([status])
+  @@map("hospitals")
+}
+
+model HospitalDepartment {
+  id          String    @id @default(uuid()) @db.Uuid
+  hospitalId  String    @map("hospital_id") @db.Uuid
+  name        String
+  headName    String?   @map("head_name")
+  contactExt  String?   @map("contact_ext")
+  description String?
+  status      String    @default("ACTIVE")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+  deletedAt   DateTime? @map("deleted_at")
+
+  hospital Hospital @relation(fields: [hospitalId], references: [id], onDelete: Cascade)
+
+  @@unique([hospitalId, name])
+  @@index([hospitalId])
+  @@map("hospital_departments")
+}
+
+model Doctor {
+  id                 String    @id @default(uuid()) @db.Uuid
+  userId             String    @unique @map("user_id") @db.Uuid
+  hospitalId         String    @map("hospital_id") @db.Uuid
+  registrationNumber String    @unique @map("registration_number")
+  specialization     String
+  department         String
+  qualification      String?
+  experienceYears    Int       @default(0) @map("experience_years")
+  status             String    @default("ACTIVE")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+  deletedAt          DateTime? @map("deleted_at")
+
+  user              User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  hospital          Hospital           @relation(fields: [hospitalId], references: [id], onDelete: Cascade)
+  recipientProfiles RecipientProfile[]
+  caseRecords       CaseRecord[]
+  appointments      Appointment[]
+  referrals         Referral[]
+
+  @@index([hospitalId])
+  @@index([status])
+  @@map("doctors")
+}
+
+model Coordinator {
+  id           String    @id @default(uuid()) @db.Uuid
+  userId       String    @unique @map("user_id") @db.Uuid
+  hospitalId   String    @map("hospital_id") @db.Uuid
+  employeeCode String    @unique @map("employee_code")
+  department   String    @default("Transplant Coordination")
+  shiftInfo    String?   @map("shift_info")
+  availability String    @default("AVAILABLE")
+  status       String    @default("ACTIVE")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+  deletedAt    DateTime? @map("deleted_at")
+
+  user              User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  hospital          Hospital           @relation(fields: [hospitalId], references: [id], onDelete: Cascade)
+  recipientProfiles RecipientProfile[]
+  caseRecords       CaseRecord[]
+  appointments      Appointment[]
+  referrals         Referral[]
+
+  @@index([hospitalId])
+  @@index([availability])
+  @@map("coordinators")
+}
+
+// ==========================================
+// 3. ORGAN CATEGORIES, DONORS & RECIPIENTS
+// ==========================================
+
+model OrganCategory {
+  id              String    @id @default(uuid()) @db.Uuid
+  slug            String    @unique
+  name            String    @unique
+  categoryType    String    @map("category_type") // ORGAN or TISSUE
+  description     String
+  educationalNote String    @map("educational_note")
+  preservationWindow String? @map("preservation_window")
+  iconName        String?   @map("icon_name")
+  displayOrder    Int       @default(0) @map("display_order")
+  status          String    @default("ACTIVE")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+  deletedAt       DateTime? @map("deleted_at")
+
+  donorPreferences   DonorPreference[]
+  recipientProfiles  RecipientProfile[]
+  recipientRequests  RecipientRequest[]
+  caseRecords        CaseRecord[]
+
+  @@index([categoryType])
+  @@index([status])
+  @@map("organ_categories")
+}
+
+enum BloodGroup {
+  A_POS
+  A_NEG
+  B_POS
+  B_NEG
+  AB_POS
+  AB_NEG
+  O_POS
+  O_NEG
+}
+
+model DonorProfile {
+  id                  String             @id @default(uuid()) @db.Uuid
+  userId              String             @unique @map("user_id") @db.Uuid
+  donorCode           String             @unique @map("donor_code")
+  fullName            String             @map("full_name")
+  dateOfBirth         DateTime           @map("date_of_birth")
+  bloodGroup          BloodGroup         @map("blood_group")
+  email               String
+  mobileNumber        String             @map("mobile_number")
+  state               String
+  district            String
+  address             String
+  emergencyContact    String             @map("emergency_contact")
+  preferredHospitalId String?            @map("preferred_hospital_id") @db.Uuid
+  verificationStatus  VerificationStatus @default(PENDING) @map("verification_status")
+  consentStatus       String             @default("ACTIVE") @map("consent_status")
+  registrationDate    DateTime           @default(now()) @map("registration_date")
+  withdrawnAt         DateTime?          @map("withdrawn_at")
+  withdrawalReason    String?            @map("withdrawal_reason")
+  status              String             @default("ACTIVE")
+  createdAt           DateTime           @default(now()) @map("created_at")
+  updatedAt           DateTime           @updatedAt @map("updated_at")
+  deletedAt           DateTime?          @map("deleted_at")
+
+  user              User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  preferredHospital Hospital?             @relation(fields: [preferredHospitalId], references: [id], onDelete: SetNull)
+  preferences       DonorPreference[]
+  consentRecords    DonorConsentRecord[]
+  appointments      Appointment[]
+  verifications     HospitalVerification[]
+  simulations       CompatibilitySimulation[]
+
+  @@index([donorCode])
+  @@index([bloodGroup])
+  @@index([state, district])
+  @@index([verificationStatus])
+  @@index([preferredHospitalId])
+  @@map("donor_profiles")
+}
+
+model DonorPreference {
+  id              String   @id @default(uuid()) @db.Uuid
+  donorProfileId  String   @map("donor_profile_id") @db.Uuid
+  organCategoryId String   @map("organ_category_id") @db.Uuid
+  status          String   @default("ACTIVE")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  donorProfile  DonorProfile  @relation(fields: [donorProfileId], references: [id], onDelete: Cascade)
+  organCategory OrganCategory @relation(fields: [organCategoryId], references: [id], onDelete: Cascade)
+
+  @@unique([donorProfileId, organCategoryId])
+  @@index([donorProfileId])
+  @@index([organCategoryId])
+  @@map("donor_preferences")
+}
+
+model DonorConsentRecord {
+  id                  String    @id @default(uuid()) @db.Uuid
+  donorProfileId      String    @map("donor_profile_id") @db.Uuid
+  consentVersion      String    @default("v1.0-academic-demo") @map("consent_version")
+  acknowledgedDemo    Boolean   @default(true) @map("acknowledged_demo")
+  acknowledgedNonLegal Boolean  @default(true) @map("acknowledged_non_legal")
+  donationScope       String    @default("EDUCATIONAL_PLEDGE") @map("donation_scope")
+  notes               String?
+  status              String    @default("ACTIVE")
+  consentedAt         DateTime  @default(now()) @map("consented_at")
+  withdrawnAt         DateTime? @map("withdrawn_at")
+  createdAt           DateTime  @default(now()) @map("created_at")
+  updatedAt           DateTime  @updatedAt @map("updated_at")
+
+  donorProfile DonorProfile @relation(fields: [donorProfileId], references: [id], onDelete: Cascade)
+
+  @@index([donorProfileId])
+  @@index([status])
+  @@map("donor_consent_records")
+}
+
+model RecipientProfile {
+  id                    String             @id @default(uuid()) @db.Uuid
+  userId                String             @unique @map("user_id") @db.Uuid
+  recipientCode         String             @unique @map("recipient_code")
+  caseReferenceNumber   String             @unique @map("case_reference_number")
+  fullName              String             @map("full_name")
+  age                   Int
+  bloodGroup            BloodGroup         @map("blood_group")
+  organCategoryId       String             @map("organ_category_id") @db.Uuid
+  hospitalId            String?            @map("hospital_id") @db.Uuid
+  assignedDoctorId      String?            @map("assigned_doctor_id") @db.Uuid
+  assignedCoordinatorId String?            @map("assigned_coordinator_id") @db.Uuid
+  state                 String
+  district              String
+  verificationStatus    VerificationStatus @default(PENDING) @map("verification_status")
+  caseSummary           String?            @map("case_summary")
+  status                String             @default("ACTIVE")
+  createdAt             DateTime           @default(now()) @map("created_at")
+  updatedAt             DateTime           @updatedAt @map("updated_at")
+  deletedAt             DateTime?          @map("deleted_at")
+
+  user                User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organCategory       OrganCategory          @relation(fields: [organCategoryId], references: [id], onDelete: Restrict)
+  hospital            Hospital?              @relation(fields: [hospitalId], references: [id], onDelete: SetNull)
+  assignedDoctor      Doctor?                @relation(fields: [assignedDoctorId], references: [id], onDelete: SetNull)
+  assignedCoordinator Coordinator?           @relation(fields: [assignedCoordinatorId], references: [id], onDelete: SetNull)
+  requests            RecipientRequest[]
+  caseRecords         CaseRecord[]
+  appointments        Appointment[]
+  verifications       HospitalVerification[]
+  simulations         CompatibilitySimulation[]
+
+  @@index([recipientCode])
+  @@index([caseReferenceNumber])
+  @@index([bloodGroup])
+  @@index([hospitalId])
+  @@index([verificationStatus])
+  @@map("recipient_profiles")
+}
+
+model RecipientRequest {
+  id                 String    @id @default(uuid()) @db.Uuid
+  recipientProfileId String    @map("recipient_profile_id") @db.Uuid
+  organCategoryId    String    @map("organ_category_id") @db.Uuid
+  requestType        String    @default("ASSISTANCE_DEMO") @map("request_type")
+  summary            String
+  status             String    @default("SUBMITTED")
+  cancelledAt        DateTime? @map("cancelled_at")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+  deletedAt          DateTime? @map("deleted_at")
+
+  recipientProfile RecipientProfile @relation(fields: [recipientProfileId], references: [id], onDelete: Cascade)
+  organCategory    OrganCategory    @relation(fields: [organCategoryId], references: [id], onDelete: Restrict)
+
+  @@index([recipientProfileId])
+  @@index([status])
+  @@map("recipient_requests")
+}
+
+// ==========================================
+// 4. CASE MANAGEMENT, VERIFICATIONS & WORKFLOW
+// ==========================================
+
+model HospitalVerification {
+  id                 String             @id @default(uuid()) @db.Uuid
+  hospitalId         String             @map("hospital_id") @db.Uuid
+  entityType         String             @map("entity_type") // DONOR or RECIPIENT
+  donorProfileId     String?            @map("donor_profile_id") @db.Uuid
+  recipientProfileId String?            @map("recipient_profile_id") @db.Uuid
+  reviewerUserId     String?            @map("reviewer_user_id") @db.Uuid
+  verificationStatus VerificationStatus @default(PENDING) @map("verification_status")
+  remarks            String?
+  status             String             @default("ACTIVE")
+  reviewedAt         DateTime?          @map("reviewed_at")
+  createdAt          DateTime           @default(now()) @map("created_at")
+  updatedAt          DateTime           @updatedAt @map("updated_at")
+
+  hospital         Hospital          @relation(fields: [hospitalId], references: [id], onDelete: Cascade)
+  donorProfile     DonorProfile?     @relation(fields: [donorProfileId], references: [id], onDelete: Cascade)
+  recipientProfile RecipientProfile? @relation(fields: [recipientProfileId], references: [id], onDelete: Cascade)
+  reviewer         User?             @relation("VerificationReviewer", fields: [reviewerUserId], references: [id], onDelete: SetNull)
+
+  @@index([hospitalId])
+  @@index([verificationStatus])
+  @@map("hospital_verifications")
+}
+
+enum CaseStatus {
+  REGISTERED
+  UNDER_VERIFICATION
+  VERIFIED
+  IN_REVIEW
+  COORDINATOR_ASSIGNED
+  SCHEDULED
+  COMPLETED
+  ON_HOLD
+  CANCELLED
+}
+
+model CaseRecord {
+  id                 String     @id @default(uuid()) @db.Uuid
+  caseNumber         String     @unique @map("case_number")
+  recipientProfileId String     @map("recipient_profile_id") @db.Uuid
+  organCategoryId    String     @map("organ_category_id") @db.Uuid
+  hospitalId         String     @map("hospital_id") @db.Uuid
+  doctorId           String?    @map("doctor_id") @db.Uuid
+  coordinatorId      String?    @map("coordinator_id") @db.Uuid
+  title              String
+  description        String?
+  doctorNotes        String?    @map("doctor_notes")
+  coordinatorNotes   String?    @map("coordinator_notes")
+  reviewStatus       String     @default("PENDING_REVIEW") @map("review_status")
+  status             CaseStatus @default(REGISTERED)
+  createdAt          DateTime   @default(now()) @map("created_at")
+  updatedAt          DateTime   @updatedAt @map("updated_at")
+  deletedAt          DateTime?  @map("deleted_at")
+
+  recipientProfile RecipientProfile          @relation(fields: [recipientProfileId], references: [id], onDelete: Cascade)
+  organCategory    OrganCategory             @relation(fields: [organCategoryId], references: [id], onDelete: Restrict)
+  hospital         Hospital                  @relation(fields: [hospitalId], references: [id], onDelete: Cascade)
+  doctor           Doctor?                   @relation(fields: [doctorId], references: [id], onDelete: SetNull)
+  coordinator      Coordinator?              @relation(fields: [coordinatorId], references: [id], onDelete: SetNull)
+  statusHistory    CaseStatusHistory[]
+  documents        CaseDocument[]
+  appointments     Appointment[]
+  referrals        Referral[]
+  simulations      CompatibilitySimulation[]
+
+  @@index([caseNumber])
+  @@index([hospitalId])
+  @@index([doctorId])
+  @@index([coordinatorId])
+  @@index([status])
+  @@map("case_records")
+}
+
+model CaseStatusHistory {
+  id           String     @id @default(uuid()) @db.Uuid
+  caseRecordId String     @map("case_record_id") @db.Uuid
+  changedById  String?    @map("changed_by_id") @db.Uuid
+  fromStatus   String?    @map("from_status")
+  toStatus     CaseStatus @map("to_status")
+  remarks      String?
+  status       String     @default("RECORDED")
+  createdAt    DateTime   @default(now()) @map("created_at")
+  updatedAt    DateTime   @updatedAt @map("updated_at")
+
+  caseRecord CaseRecord @relation(fields: [caseRecordId], references: [id], onDelete: Cascade)
+  changedBy  User?      @relation(fields: [changedById], references: [id], onDelete: SetNull)
+
+  @@index([caseRecordId])
+  @@map("case_status_history")
+}
+
+enum SimulationOutcome {
+  EDUCATIONAL_COMPATIBLE
+  FURTHER_REVIEW_REQUIRED
+  EDUCATIONAL_INCOMPATIBLE
+  INCOMPLETE_INFORMATION
+}
+
+model CompatibilitySimulation {
+  id                 String            @id @default(uuid()) @db.Uuid
+  runByUserId        String?           @map("run_by_user_id") @db.Uuid
+  donorProfileId     String?           @map("donor_profile_id") @db.Uuid
+  recipientProfileId String?           @map("recipient_profile_id") @db.Uuid
+  caseRecordId       String?           @map("case_record_id") @db.Uuid
+  donorBloodGroup    BloodGroup?       @map("donor_blood_group")
+  recipientBloodGroup BloodGroup?      @map("recipient_blood_group")
+  organCategorySlug  String?           @map("organ_category_slug")
+  recordComplete     Boolean           @default(false) @map("record_complete")
+  hospitalVerified   Boolean           @default(false) @map("hospital_verified")
+  outcome            SimulationOutcome
+  explanation        String
+  disclaimer         String            @default("ACADEMIC SIMULATION ONLY: This rule-based educational result is not a medical recommendation or organ allocation decision.")
+  status             String            @default("COMPLETED")
+  createdAt          DateTime          @default(now()) @map("created_at")
+  updatedAt          DateTime          @updatedAt @map("updated_at")
+
+  runByUser        User?             @relation(fields: [runByUserId], references: [id], onDelete: SetNull)
+  donorProfile     DonorProfile?     @relation(fields: [donorProfileId], references: [id], onDelete: SetNull)
+  recipientProfile RecipientProfile? @relation(fields: [recipientProfileId], references: [id], onDelete: SetNull)
+  caseRecord       CaseRecord?       @relation(fields: [caseRecordId], references: [id], onDelete: SetNull)
+
+  @@index([runByUserId])
+  @@index([outcome])
+  @@map("compatibility_simulations")
+}
+
+model Appointment {
+  id                 String    @id @default(uuid()) @db.Uuid
+  appointmentCode    String    @unique @map("appointment_code")
+  hospitalId         String    @map("hospital_id") @db.Uuid
+  donorProfileId     String?   @map("donor_profile_id") @db.Uuid
+  recipientProfileId String?   @map("recipient_profile_id") @db.Uuid
+  caseRecordId       String?   @map("case_record_id") @db.Uuid
+  doctorId           String?   @map("doctor_id") @db.Uuid
+  coordinatorId      String?   @map("coordinator_id") @db.Uuid
+  title              String
+  purpose            String
+  scheduledAt        DateTime  @map("scheduled_at")
+  location           String?
+  status             String    @default("SCHEDULED") // SCHEDULED, COMPLETED, CANCELLED, RESCHEDULED
+  notes              String?
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+  deletedAt          DateTime? @map("deleted_at")
+
+  hospital         Hospital          @relation(fields: [hospitalId], references: [id], onDelete: Cascade)
+  donorProfile     DonorProfile?     @relation(fields: [donorProfileId], references: [id], onDelete: SetNull)
+  recipientProfile RecipientProfile? @relation(fields: [recipientProfileId], references: [id], onDelete: SetNull)
+  caseRecord       CaseRecord?       @relation(fields: [caseRecordId], references: [id], onDelete: SetNull)
+  doctor           Doctor?           @relation(fields: [doctorId], references: [id], onDelete: SetNull)
+  coordinator      Coordinator?      @relation(fields: [coordinatorId], references: [id], onDelete: SetNull)
+
+  @@index([hospitalId])
+  @@index([scheduledAt])
+  @@index([status])
+  @@map("appointments")
+}
+
+model Referral {
+  id             String    @id @default(uuid()) @db.Uuid
+  referralCode   String    @unique @map("referral_code")
+  caseRecordId   String    @map("case_record_id") @db.Uuid
+  fromHospitalId String    @map("from_hospital_id") @db.Uuid
+  toHospitalId   String    @map("to_hospital_id") @db.Uuid
+  doctorId       String?   @map("doctor_id") @db.Uuid
+  coordinatorId  String?   @map("coordinator_id") @db.Uuid
+  reason         String
+  notes          String?
+  status         String    @default("PENDING") // PENDING, ACCEPTED, COMPLETED, DECLINED
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+  deletedAt      DateTime? @map("deleted_at")
+
+  caseRecord   CaseRecord   @relation(fields: [caseRecordId], references: [id], onDelete: Cascade)
+  fromHospital Hospital     @relation("ReferralFromHospital", fields: [fromHospitalId], references: [id], onDelete: Cascade)
+  toHospital   Hospital     @relation("ReferralToHospital", fields: [toHospitalId], references: [id], onDelete: Cascade)
+  doctor       Doctor?      @relation(fields: [doctorId], references: [id], onDelete: SetNull)
+  coordinator  Coordinator? @relation(fields: [coordinatorId], references: [id], onDelete: SetNull)
+
+  @@index([caseRecordId])
+  @@index([fromHospitalId])
+  @@index([toHospitalId])
+  @@index([status])
+  @@map("referrals")
+}
+
+model CaseDocument {
+  id                 String    @id @default(uuid()) @db.Uuid
+  caseRecordId       String    @map("case_record_id") @db.Uuid
+  uploadedById       String?   @map("uploaded_by_id") @db.Uuid
+  title              String
+  documentType       String    @map("document_type")
+  fileName           String    @map("file_name")
+  filePath           String    @map("file_path")
+  mimeType           String    @map("mime_type")
+  fileSizeBytes      Int       @map("file_size_bytes")
+  verificationStatus String    @default("PENDING") @map("verification_status")
+  status             String    @default("ACTIVE")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+  deletedAt          DateTime? @map("deleted_at")
+
+  caseRecord CaseRecord @relation(fields: [caseRecordId], references: [id], onDelete: Cascade)
+  uploadedBy User?      @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
+
+  @@index([caseRecordId])
+  @@index([verificationStatus])
+  @@map("case_documents")
+}
+
+// ==========================================
+// 5. NOTIFICATIONS & ANNOUNCEMENTS
+// ==========================================
+
+enum NotificationCategory {
+  REGISTRATION_CONFIRMATION
+  VERIFICATION_UPDATE
+  APPOINTMENT_UPDATE
+  CASE_STATUS_CHANGE
+  DOCUMENT_REQUEST
+  AWARENESS_ANNOUNCEMENT
+  ADMINISTRATIVE_MESSAGE
+  SECURITY_ALERT
+}
+
+model Notification {
+  id          String               @id @default(uuid()) @db.Uuid
+  userId      String?              @map("user_id") @db.Uuid
+  targetRole  RoleName?            @map("target_role")
+  category    NotificationCategory
+  title       String
+  message     String
+  actionUrl   String?              @map("action_url")
+  isRead      Boolean              @default(false) @map("is_read")
+  readAt      DateTime?            @map("read_at")
+  status      String               @default("ACTIVE")
+  createdAt   DateTime             @default(now()) @map("created_at")
+  updatedAt   DateTime             @updatedAt @map("updated_at")
+
+  user User? @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead])
+  @@index([targetRole])
+  @@index([createdAt])
+  @@map("notifications")
+}
+
+model Announcement {
+  id          String    @id @default(uuid()) @db.Uuid
+  createdById String?   @map("created_by_id") @db.Uuid
+  title       String
+  content     String
+  targetRole  RoleName? @map("target_role")
+  isGlobal    Boolean   @default(true) @map("is_global")
+  status      String    @default("PUBLISHED") // DRAFT, PUBLISHED, HIDDEN, ARCHIVED
+  publishedAt DateTime? @map("published_at")
+  expiresAt   DateTime? @map("expires_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+  deletedAt   DateTime? @map("deleted_at")
+
+  createdBy User? @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([status])
+  @@index([targetRole])
+  @@map("announcements")
+}
+
+// ==========================================
+// 6. CMS, AWARENESS CAMPAIGNS & SUPPORT
+// ==========================================
+
+enum ContentStatus {
+  DRAFT
+  PUBLISHED
+  HIDDEN
+  ARCHIVED
+}
+
+model AwarenessCampaign {
+  id          String        @id @default(uuid()) @db.Uuid
+  createdById String?       @map("created_by_id") @db.Uuid
+  slug        String        @unique
+  title       String
+  summary     String
+  content     String
+  location    String?
+  startDate   DateTime      @map("start_date")
+  endDate     DateTime      @map("end_date")
+  bannerUrl   String?       @map("banner_url")
+  status      ContentStatus @default(PUBLISHED)
+  createdAt   DateTime      @default(now()) @map("created_at")
+  updatedAt   DateTime      @updatedAt @map("updated_at")
+  deletedAt   DateTime?     @map("deleted_at")
+
+  createdBy User? @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([status])
+  @@index([startDate, endDate])
+  @@map("awareness_campaigns")
+}
+
+model CmsPage {
+  id              String        @id @default(uuid()) @db.Uuid
+  authorId        String?       @map("author_id") @db.Uuid
+  slug            String        @unique
+  title           String
+  subtitle        String?
+  content         String
+  seoTitle        String?       @map("seo_title")
+  seoDescription  String?       @map("seo_description")
+  version         Int           @default(1)
+  revisionNotes   String?       @map("revision_notes")
+  scheduledFor    DateTime?     @map("scheduled_for")
+  publishedAt     DateTime?     @map("published_at")
+  status          ContentStatus @default(PUBLISHED)
+  createdAt       DateTime      @default(now()) @map("created_at")
+  updatedAt       DateTime      @updatedAt @map("updated_at")
+  deletedAt       DateTime?     @map("deleted_at")
+
+  author User? @relation(fields: [authorId], references: [id], onDelete: SetNull)
+
+  @@index([slug])
+  @@index([status])
+  @@map("cms_pages")
+}
+
+model CmsCategory {
+  id          String    @id @default(uuid()) @db.Uuid
+  slug        String    @unique
+  name        String
+  description String?
+  status      String    @default("ACTIVE")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+  deletedAt   DateTime? @map("deleted_at")
+
+  posts CmsPost[]
+
+  @@map("cms_categories")
+}
+
+model CmsPost {
+  id             String        @id @default(uuid()) @db.Uuid
+  categoryId     String?       @map("category_id") @db.Uuid
+  authorId       String?       @map("author_id") @db.Uuid
+  slug           String        @unique
+  title          String
+  excerpt        String
+  content        String
+  postType       String        @default("ARTICLE") @map("post_type") // ARTICLE, NEWS, RESOURCE, BANNER
+  coverImageUrl  String?       @map("cover_image_url")
+  seoTitle       String?       @map("seo_title")
+  seoDescription String?       @map("seo_description")
+  version        Int           @default(1)
+  scheduledFor   DateTime?     @map("scheduled_for")
+  publishedAt    DateTime?     @map("published_at")
+  status         ContentStatus @default(PUBLISHED)
+  createdAt      DateTime      @default(now()) @map("created_at")
+  updatedAt      DateTime      @updatedAt @map("updated_at")
+  deletedAt      DateTime?     @map("deleted_at")
+
+  category CmsCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  author   User?        @relation(fields: [authorId], references: [id], onDelete: SetNull)
+
+  @@index([postType])
+  @@index([status])
+  @@map("cms_posts")
+}
+
+model Faq {
+  id           String        @id @default(uuid()) @db.Uuid
+  question     String
+  answer       String
+  category     String        @default("General")
+  displayOrder Int           @default(0) @map("display_order")
+  status       ContentStatus @default(PUBLISHED)
+  createdAt    DateTime      @default(now()) @map("created_at")
+  updatedAt    DateTime      @updatedAt @map("updated_at")
+  deletedAt    DateTime?     @map("deleted_at")
+
+  @@index([category])
+  @@index([status])
+  @@map("faqs")
+}
+
+model SupportTicket {
+  id           String    @id @default(uuid()) @db.Uuid
+  ticketNumber String    @unique @map("ticket_number")
+  userId       String?   @map("user_id") @db.Uuid
+  assignedToId String?   @map("assigned_to_id") @db.Uuid
+  contactName  String?   @map("contact_name")
+  contactEmail String?   @map("contact_email")
+  subject      String
+  category     String    @default("GENERAL")
+  priority     String    @default("MEDIUM")
+  status       String    @default("OPEN") // OPEN, IN_PROGRESS, RESOLVED, CLOSED
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+  deletedAt    DateTime? @map("deleted_at")
+
+  user       User?            @relation("TicketCreator", fields: [userId], references: [id], onDelete: SetNull)
+  assignedTo User?            @relation("TicketAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
+  messages   SupportMessage[]
+
+  @@index([userId])
+  @@index([status])
+  @@map("support_tickets")
+}
+
+model SupportMessage {
+  id        String   @id @default(uuid()) @db.Uuid
+  ticketId  String   @map("ticket_id") @db.Uuid
+  senderId  String?  @map("sender_id") @db.Uuid
+  senderName String? @map("sender_name")
+  message   String
+  status    String   @default("SENT")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  ticket SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  sender User?         @relation(fields: [senderId], references: [id], onDelete: SetNull)
+
+  @@index([ticketId])
+  @@map("support_messages")
+}
+
+// ==========================================
+// 7. REPORTS, AUDIT LOGS & SETTINGS
+// ==========================================
+
+model GeneratedReport {
+  id            String   @id @default(uuid()) @db.Uuid
+  generatedById String?  @map("generated_by_id") @db.Uuid
+  reportType    String   @map("report_type")
+  format        String   // PDF or CSV
+  filtersJson   String?  @map("filters_json")
+  fileName      String   @map("file_name")
+  status        String   @default("GENERATED")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  generatedBy User? @relation(fields: [generatedById], references: [id], onDelete: SetNull)
+
+  @@index([generatedById])
+  @@index([reportType])
+  @@map("generated_reports")
+}
+
+model AuditLog {
+  id         String   @id @default(uuid()) @db.Uuid
+  userId     String?  @map("user_id") @db.Uuid
+  action     String
+  entityType String   @map("entity_type")
+  entityId   String?  @map("entity_id")
+  details    String?
+  ipAddress  String?  @map("ip_address")
+  status     String   @default("SUCCESS")
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([entityType])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+model LoginLog {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String?  @map("user_id") @db.Uuid
+  email     String
+  ipAddress String?  @map("ip_address")
+  userAgent String?  @map("user_agent")
+  success   Boolean
+  reason    String?
+  status    String   @default("LOGGED")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([email])
+  @@index([createdAt])
+  @@map("login_logs")
+}
+
+model SystemSetting {
+  id          String   @id @default(uuid()) @db.Uuid
+  key         String   @unique
+  value       String
+  group       String   @default("GENERAL")
+  description String?
+  isPublic    Boolean  @default(false) @map("is_public")
+  status      String   @default("ACTIVE")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@index([group])
+  @@map("system_settings")
+}

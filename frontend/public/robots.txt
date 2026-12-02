@@ -1,0 +1,9 @@
+User-agent: *
+Allow: /
+Disallow: /admin/
+Disallow: /donor/
+Disallow: /recipient/
+Disallow: /hospital/
+Disallow: /doctor/
+Disallow: /coordinator/
+Sitemap: https://lifebridge.demo/sitemap.xml
